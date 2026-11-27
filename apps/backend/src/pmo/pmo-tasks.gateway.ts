@@ -4,7 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { PmoClientService, type PmoActor } from './pmo-client.service';
 
 /** Pessoa como o PMO devolve (vínculo pelo e-mail). */
-interface PmoPerson {
+export interface PmoPerson {
   email: string;
   name: string;
 }
@@ -82,6 +82,8 @@ export interface CrmTaskWrite {
   leadId?: string | null;
   /** Ids de usuários do CRM; o primeiro é o responsável principal. */
   assigneeIds?: string[];
+  /** Responsáveis já como o PMO os identifica (preserva quem só existe no PMO). */
+  assigneePeople?: PmoPerson[];
   completionReason?: string;
 }
 
@@ -379,6 +381,7 @@ export class PmoTasksGateway {
       body.leadName = await this.leadName(input.leadId);
     }
     if (input.assigneeIds) body.assignees = await this.peopleFor(input.assigneeIds);
+    else if (input.assigneePeople?.length) body.assignees = input.assigneePeople;
     return this.one(await this.pmo.json<PmoTask>('PATCH', `/tasks/${id}`, { actor, body }));
   }
 
@@ -465,6 +468,24 @@ export class PmoTasksGateway {
     const attachment = await this.assertAttachment(taskId, attachmentId, actor);
     const file = await this.pmo.stream(`/attachments/${attachmentId}/download`, actor);
     return { attachment, stream: file.stream };
+  }
+
+  /** Copia os anexos de uma tarefa para outra (usado ao mesclar tarefas duplicadas). */
+  async copyAttachments(fromTaskId: string, toTaskId: string, actor: PmoActor) {
+    const attachments = await this.listAttachments(fromTaskId, actor);
+    for (const attachment of attachments) {
+      const file = await this.pmo.stream(`/attachments/${attachment.id}/download`, actor);
+      const chunks: Buffer[] = [];
+      for await (const chunk of file.stream) chunks.push(Buffer.from(chunk as Uint8Array));
+      const form = new FormData();
+      form.append(
+        'file',
+        new Blob([new Uint8Array(Buffer.concat(chunks))], { type: attachment.mimeType }),
+        attachment.fileName,
+      );
+      await this.pmo.json('POST', `/tasks/${toTaskId}/attachments`, { actor, form });
+    }
+    return attachments.length;
   }
 
   async removeAttachment(taskId: string, attachmentId: string, actor: PmoActor) {

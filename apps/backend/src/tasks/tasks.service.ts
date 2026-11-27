@@ -19,10 +19,18 @@ import { CompleteTaskDto } from './dto/complete-task.dto';
 import { CreateTaskDto } from './dto/create-task.dto';
 import { ExtendTaskDeadlineDto } from './dto/extend-task-deadline.dto';
 import { ListTasksQueryDto } from './dto/list-tasks.query.dto';
+import { MergeTaskDto } from './dto/merge-task.dto';
 import { TransferTaskDto } from './dto/transfer-task.dto';
 import { UpdateTaskDto } from './dto/update-task.dto';
 
 export type CrmTask = Awaited<ReturnType<PmoTasksGateway['adapt']>>[number];
+
+const PRIORITY_RANK = { LOW: 0, MEDIUM: 1, HIGH: 2, URGENT: 3 } as const;
+
+/** Data em DD/MM/AAAA no fuso de Brasília. */
+function brDate(date: Date) {
+  return date.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+}
 
 /**
  * Tarefas do CRM. Desde a integração (2026-11-17) elas moram na base do Multicortex Projetos (PMO)
@@ -353,6 +361,80 @@ export class TasksService {
       metadata: { reason: dto.reason, newAssigneeId: dto.assigneeId },
     });
     this.syncAutoCalendar(task, existing);
+    return task;
+  }
+
+  /**
+   * Mescla uma tarefa duplicada (`sourceId`) nesta (`id`): a tarefa de destino continua, com a
+   * descrição da duplicada anexada, a união dos responsáveis, a maior prioridade, o menor prazo, a
+   * oportunidade (se só a duplicada tinha) e cópia dos anexos. A duplicada é arquivada.
+   */
+  async merge(id: string, dto: MergeTaskDto, user: JwtPayload) {
+    if (id === dto.sourceId) {
+      throw new BadRequestException('Escolha duas tarefas diferentes para mesclar.');
+    }
+    const [target, source] = await Promise.all([
+      this.findOne(id, user),
+      this.findOne(dto.sourceId, user),
+    ]);
+    if (target.status === 'DONE' || source.status === 'DONE') {
+      throw new BadRequestException('Tarefas concluídas não podem ser mescladas.');
+    }
+    // A duplicada é arquivada: exige a mesma permissão de arquivar/excluir.
+    assertCanDeleteRecord(user, PERMISSIONS.TASKS_DELETE, source.createdByUserId);
+
+    const sourceLabel = source.code ? `${source.code} · ${source.title}` : source.title;
+    const note = [
+      `--- Mesclada da tarefa "${sourceLabel}" em ${brDate(new Date())} por ${user.name} ---`,
+      source.description?.trim(),
+    ]
+      .filter(Boolean)
+      .join('\n');
+    const description = [target.description?.trim(), note].filter(Boolean).join('\n\n');
+
+    const priority =
+      PRIORITY_RANK[source.priority] > PRIORITY_RANK[target.priority]
+        ? source.priority
+        : undefined;
+    const dueDate =
+      source.dueDate && (!target.dueDate || source.dueDate.getTime() < target.dueDate.getTime())
+        ? source.dueDate.toISOString()
+        : undefined;
+    const leadId = !target.leadId && source.leadId ? source.leadId : undefined;
+
+    const people = new Map<string, { email: string; name: string }>();
+    for (const { user: person } of [...target.assignees, ...source.assignees]) {
+      const key = person.email.toLowerCase();
+      if (!people.has(key)) people.set(key, { email: person.email, name: person.name });
+    }
+    const assigneePeople =
+      people.size > target.assignees.length ? [...people.values()] : undefined;
+
+    const actor = this.actor(user);
+    // Anexos primeiro: se algo falhar, a duplicada continua intacta.
+    const copiedAttachments = await this.pmo.copyAttachments(source.id, target.id, actor);
+    const task = await this.pmo.update(
+      target.id,
+      { description, priority, dueDate, leadId, assigneePeople },
+      actor,
+    );
+    await this.pmo.archive(source.id, actor);
+    await this.calendar.removeAll(source.id);
+    await this.audit.record({
+      action: 'TASK_MERGED',
+      actorUserId: user.sub,
+      targetType: 'Task',
+      targetId: target.id,
+      metadata: {
+        sourceId: source.id,
+        sourceCode: source.code,
+        sourceTitle: source.title,
+        copiedAttachments,
+      },
+    });
+    this.syncAutoCalendar(task, target);
+    const forGoogle = this.googleTask(task);
+    if (forGoogle) await this.calendar.refresh(forGoogle);
     return task;
   }
 

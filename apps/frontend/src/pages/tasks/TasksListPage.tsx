@@ -6,6 +6,7 @@ import { PageSizeStepper, Paginator, clampPageSize } from '../../components/Pagi
 import { TaskDeadline, taskDeadlineStatus } from '../../components/TaskDeadline';
 import { TaskStatusContextMenu } from './TaskStatusContextMenu';
 import { POSTIT_COLORS, TASK_KANBAN_COLUMNS, TaskKanbanBoard } from './TaskKanbanBoard';
+import { MergeTasksModal } from './MergeTasksModal';
 import { tasksApi } from '../../lib/tasksApi';
 import { brazilianDateToIso, isoToBrazilianDate } from '../../lib/formatters';
 import { usersApi, type UserOption } from '../../lib/usersApi';
@@ -69,6 +70,8 @@ export default function TasksListPage() {
   const [boardLoading, setBoardLoading] = useState(false);
   const [boardReload, setBoardReload] = useState(0);
   const [movingId, setMovingId] = useState<string | null>(null);
+  const [mergeRequest, setMergeRequest] = useState<{ source: Task; target: Task } | null>(null);
+  const [merging, setMerging] = useState(false);
   const [filters, setFilters] = useState<TaskFilters>({
     page: 1,
     pageSize: storedPageSize(),
@@ -194,6 +197,50 @@ export default function TasksListPage() {
       setBoardTotals(previousTotals);
       setError(actionError instanceof Error ? actionError.message : 'Erro ao alterar status.');
     } finally {
+      setMovingId(null);
+    }
+  }
+  /** Post-it solto sobre outro: pergunta se é para mesclar (tarefa repetida). */
+  function requestMerge(source: Task, target: Task) {
+    if (movingId || source.id === target.id) return;
+    setMergeRequest({ source, target });
+  }
+  /** "Não mesclar": vindo de outra coluna, só muda o status; na mesma coluna, nada acontece. */
+  function declineMerge() {
+    const request = mergeRequest;
+    setMergeRequest(null);
+    if (request && request.source.status !== request.target.status)
+      void moveTask(request.source, request.target.status);
+  }
+  async function confirmMerge() {
+    if (!mergeRequest) return;
+    const { source, target } = mergeRequest;
+    setMerging(true);
+    setMovingId(target.id);
+    setError(null);
+    try {
+      const merged = await tasksApi.merge(target.id, source.id);
+      setBoard((current) => {
+        const next = {
+          ...current,
+          [source.status]: current[source.status].filter((item) => item.id !== source.id),
+        };
+        next[target.status] = next[target.status].map((item) =>
+          item.id === target.id ? merged : item,
+        );
+        return next;
+      });
+      setBoardTotals((current) => ({
+        ...current,
+        [source.status]: Math.max(0, current[source.status] - 1),
+      }));
+      loadSummary(filters);
+      setMergeRequest(null);
+    } catch (actionError) {
+      setMergeRequest(null);
+      setError(actionError instanceof Error ? actionError.message : 'Erro ao mesclar tarefas.');
+    } finally {
+      setMerging(false);
       setMovingId(null);
     }
   }
@@ -537,7 +584,8 @@ export default function TasksListPage() {
             </div>
             {canEdit && (
               <p className="text-xs text-slate-400">
-                Arraste o post-it para outra coluna para alterar o status.
+                Arraste o post-it para outra coluna para alterar o status, ou sobre outro post-it
+                para mesclar tarefas repetidas.
               </p>
             )}
           </div>
@@ -551,7 +599,18 @@ export default function TasksListPage() {
               canDrag={canEdit}
               movingId={movingId}
               onMove={(task, status) => void moveTask(task, status)}
+              onDropOnTask={requestMerge}
+              canMerge={(task) => canDeleteRecord(user, 'tasks', task.createdByUser?.id)}
               onOpen={(task) => nav(`/tasks/${task.id}`)}
+            />
+          )}
+          {mergeRequest && (
+            <MergeTasksModal
+              source={mergeRequest.source}
+              target={mergeRequest.target}
+              merging={merging}
+              onMerge={() => void confirmMerge()}
+              onDecline={declineMerge}
             />
           )}
         </>

@@ -43,6 +43,9 @@ export const tasksApi = {
       method: 'POST',
       body: JSON.stringify({ assigneeId, reason }),
     }),
+  /** Mescla `sourceId` (duplicada, que é arquivada) na tarefa `id`. */
+  merge: (id: string, sourceId: string) =>
+    apiJson<Task>(`/tasks/${id}/merge`, { method: 'POST', body: JSON.stringify({ sourceId }) }),
   history: (id: string) => apiJson<TaskHistoryEntry[]>(`/tasks/${id}/history`),
   archive: (id: string) =>
     apiJson<{ success: boolean }>(`/tasks/${id}/archive`, { method: 'POST' }),

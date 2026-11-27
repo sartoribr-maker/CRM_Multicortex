@@ -21,6 +21,7 @@ import { TasksService } from './tasks.service';
 import { ExtendTaskDeadlineDto } from './dto/extend-task-deadline.dto';
 import { TransferTaskDto } from './dto/transfer-task.dto';
 import { CompleteTaskDto } from './dto/complete-task.dto';
+import { MergeTaskDto } from './dto/merge-task.dto';
 import { AllowThirdPartyPortal } from '../auth/decorators/allow-third-party-portal.decorator';
 @ApiTags('tasks')
 @Controller('tasks')
@@ -91,6 +92,13 @@ export class TasksController {
     @CurrentUser() user: JwtPayload,
   ) {
     return this.service.transfer(id, dto, user);
+  }
+  @Post(':id/merge') @RequirePermissions(PERMISSIONS.TASKS_EDIT) merge(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: MergeTaskDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.service.merge(id, dto, user);
   }
   @Get(':id/history') @RequirePermissions(PERMISSIONS.TASKS_VIEW) history(
     @Param('id', ParseUUIDPipe) id: string,

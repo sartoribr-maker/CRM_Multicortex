@@ -30,6 +30,14 @@ function storedPageSize() {
     return 20;
   }
 }
+const HIDE_DONE_KEY = 'crm.tasks.hideDone';
+function storedHideDone() {
+  try {
+    return localStorage.getItem(HIDE_DONE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
 const VIEW_KEY = 'crm.tasks.view';
 type View = 'list' | 'kanban';
 function storedView(): View {
@@ -65,6 +73,7 @@ export default function TasksListPage() {
   const [error, setError] = useState<string | null>(null);
   const [statusMenu, setStatusMenu] = useState<{ task: Task; x: number; y: number } | null>(null);
   const [view, setView] = useState<View>(storedView);
+  const [hideDone, setHideDone] = useState(storedHideDone);
   const [board, setBoard] = useState<Board>(emptyBoard);
   const [boardTotals, setBoardTotals] = useState<Record<TaskStatus, number>>(emptyCounts);
   const [boardLoading, setBoardLoading] = useState(false);
@@ -126,7 +135,8 @@ export default function TasksListPage() {
           overdue: overdueOnly,
           status,
           page: 1,
-          pageSize: KANBAN_COLUMN_LIMIT,
+          // Concluídas ocultas: basta o total para o contador da coluna.
+          pageSize: hideDone && status === 'DONE' ? 1 : KANBAN_COLUMN_LIMIT,
         }),
       ),
     )
@@ -149,7 +159,15 @@ export default function TasksListPage() {
     return () => {
       cancelled = true;
     };
-  }, [view, search, priority, assigneeId, mine, overdueOnly, boardReload]);
+  }, [view, search, priority, assigneeId, mine, overdueOnly, hideDone, boardReload]);
+  function changeHideDone(next: boolean) {
+    setHideDone(next);
+    try {
+      localStorage.setItem(HIDE_DONE_KEY, String(next));
+    } catch {
+      /* armazenamento indisponível: vale só para esta sessão */
+    }
+  }
   function changeView(next: View) {
     setView(next);
     setError(null);
@@ -566,6 +584,18 @@ export default function TasksListPage() {
               Minhas tarefas
             </label>
           )}
+          {view === 'kanban' && (
+            <label
+              className={`flex h-11 cursor-pointer items-center gap-2 rounded-xl border px-3 text-sm font-semibold transition ${hideDone ? 'border-brand-purple bg-purple-50 text-brand-purple' : 'border-slate-200 bg-white text-slate-600'}`}
+            >
+              <input
+                type="checkbox"
+                checked={hideDone}
+                onChange={(event) => changeHideDone(event.target.checked)}
+              />
+              Ocultar concluídas
+            </label>
+          )}
         </div>
       </div>
       {view === 'kanban' ? (
@@ -602,6 +632,7 @@ export default function TasksListPage() {
               onDropOnTask={requestMerge}
               canMerge={(task) => canDeleteRecord(user, 'tasks', task.createdByUser?.id)}
               onOpen={(task) => nav(`/tasks/${task.id}`)}
+              hiddenStatuses={hideDone ? ['DONE'] : []}
             />
           )}
           {mergeRequest && (

@@ -74,11 +74,15 @@ interface TaskKanbanBoardProps {
   /** Se a tarefa arrastada pode ser mesclada (ela é arquivada ao mesclar). */
   canMerge?: (source: Task) => boolean;
   onOpen: (task: Task) => void;
+  /** Colunas cujos post-its ficam ocultos (ex.: "Ocultar concluídas"); continuam aceitando drop. */
+  hiddenStatuses?: TaskStatus[];
 }
 
 /** Tarefas concluídas não entram em mesclagem (nem como origem, nem como destino). */
 function mergeable(source: Task | null, target: Task) {
-  return !!source && source.id !== target.id && target.status !== 'DONE' && source.status !== 'DONE';
+  return (
+    !!source && source.id !== target.id && target.status !== 'DONE' && source.status !== 'DONE'
+  );
 }
 
 export function TaskKanbanBoard({
@@ -90,6 +94,7 @@ export function TaskKanbanBoard({
   onDropOnTask,
   canMerge,
   onOpen,
+  hiddenStatuses = [],
 }: TaskKanbanBoardProps) {
   const [dragged, setDragged] = useState<Task | null>(null);
   const [overStatus, setOverStatus] = useState<TaskStatus | null>(null);
@@ -118,7 +123,8 @@ export function TaskKanbanBoard({
     <div className="-mx-4 overflow-x-auto px-4 pb-5 md:-mx-8 md:px-8">
       <div className="flex min-w-max items-start gap-4">
         {TASK_KANBAN_COLUMNS.map((status) => {
-          const tasks = columns[status];
+          const hidden = hiddenStatuses.includes(status);
+          const tasks = hidden ? [] : columns[status];
           const highlighted =
             overStatus === status && !overTaskId && dragged && dragged.status !== status;
           return (
@@ -191,12 +197,22 @@ export function TaskKanbanBoard({
                     onOpen={() => onOpen(task)}
                   />
                 ))}
-                {tasks.length === 0 && (
+                {hidden && (
+                  <div className="flex min-h-[120px] flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-slate-200 bg-white/50 px-5 text-center text-xs leading-5 text-slate-400">
+                    <span className="font-semibold text-slate-500">
+                      {totals[status] === 1
+                        ? '1 tarefa oculta'
+                        : `${totals[status] ?? 0} tarefas ocultas`}
+                    </span>
+                    {canDrag && <span>Arraste uma tarefa para esta coluna</span>}
+                  </div>
+                )}
+                {!hidden && tasks.length === 0 && (
                   <div className="flex min-h-[120px] items-center justify-center rounded-xl border-2 border-dashed border-slate-200 bg-white/50 px-5 text-center text-xs leading-5 text-slate-400">
                     {canDrag ? 'Arraste uma tarefa para esta coluna' : 'Nenhuma tarefa'}
                   </div>
                 )}
-                {totals[status] > tasks.length && (
+                {!hidden && totals[status] > tasks.length && (
                   <p className="text-center text-[11px] font-semibold text-slate-400">
                     Exibindo {tasks.length} de {totals[status]}. Refine os filtros para ver as
                     demais.
